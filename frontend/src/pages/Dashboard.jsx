@@ -1,0 +1,447 @@
+
+import { useEffect, useState } from "react";
+
+import {
+  getScoreboard,
+  getBalls,
+  getLeaderboard,
+} from "../services/api";
+
+import { connectMatchSocket } from "../services/websocket";
+
+import Navbar from "../components/Navbar";
+import Sidebar from "../components/Sidebar";
+import MatchCard from "../components/MatchCard";
+import PredictionPanel from "../components/PredictionPanel";
+import ChatPanel from "../components/ChatPanel";
+import AskMatch from "../components/AskMatch";
+
+import {
+  Activity,
+  RefreshCw,
+  Radio,
+  Target,
+  Trophy,
+  Sparkles,
+} from "lucide-react";
+
+function Dashboard() {
+  const [scoreboard, setScoreboard] = useState(null);
+  const [balls, setBalls] = useState([]);
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [liveChat, setLiveChat] = useState([]);
+  const [inningsSummary, setInningsSummary] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [socketStatus, setSocketStatus] = useState("Connecting");
+
+  const matchId = "demo";
+
+  const refreshScoreboard = async () => {
+    try {
+      const response = await getScoreboard(matchId);
+      setScoreboard(response.data);
+    } catch (err) {
+      console.error("Scoreboard refresh error:", err);
+    }
+  };
+
+  const loadDashboard = async () => {
+    try {
+      setLoading(true);
+
+      const [scoreResponse, ballResponse, leaderboardResponse] =
+        await Promise.all([
+          getScoreboard(matchId),
+          getBalls(matchId),
+          getLeaderboard(matchId),
+        ]);
+
+      setScoreboard(scoreResponse.data);
+      setBalls(ballResponse.data.balls || []);
+      setLeaderboard(leaderboardResponse.data.leaderboard || []);
+      setError("");
+    } catch (err) {
+      console.error("Dashboard API error:", err);
+      setError("Unable to load match data. Check your backend server.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let mounted = true;
+    let socket;
+    let reconnectTimer;
+    let lastSeq = 0;
+
+    const initializeDashboard = async () => {
+      try {
+        const [scoreResponse, ballResponse, leaderboardResponse] =
+          await Promise.all([
+            getScoreboard(matchId),
+            getBalls(matchId),
+            getLeaderboard(matchId),
+          ]);
+
+        if (!mounted) return;
+
+        const existingBalls = ballResponse.data.balls || [];
+
+        setScoreboard(scoreResponse.data);
+        setBalls(existingBalls);
+        setLeaderboard(leaderboardResponse.data.leaderboard || []);
+        setError("");
+        setLoading(false);
+
+        lastSeq = existingBalls.reduce(
+          (max, ball) => Math.max(max, ball.seq || 0),
+          0
+        );
+
+        const connectSocket = () => {
+          if (!mounted) return;
+
+          socket = connectMatchSocket({
+            matchId,
+            since: lastSeq,
+
+            onConnect: () => {
+              if (mounted) setSocketStatus("Connected");
+            },
+
+            onBall: (ball) => {
+              if (!mounted || !ball) return;
+              if (ball.seq != null && ball.seq <= lastSeq) return;
+
+              if (ball.seq != null) {
+                lastSeq = ball.seq;
+              }
+
+              setBalls((previousBalls) => {
+                if (
+                  ball.seq != null &&
+                  previousBalls.some((item) => item.seq === ball.seq)
+                ) {
+                  return previousBalls;
+                }
+
+                return [...previousBalls, ball].slice(-100);
+              });
+
+              refreshScoreboard();
+            },
+
+            onCommentary: (payload) => {
+              if (!mounted || !payload?.seq) return;
+
+              setBalls((previousBalls) =>
+                previousBalls.map((ball) =>
+                  ball.seq === payload.seq
+                    ? { ...ball, commentary: payload.commentary }
+                    : ball
+                )
+              );
+            },
+
+            onChat: (chat) => {
+              if (!mounted || !chat) return;
+              setLiveChat((previous) => [...previous, chat].slice(-50));
+            },
+
+            onLeaderboard: (rows) => {
+              if (!mounted) return;
+              setLeaderboard(rows || []);
+            },
+
+            onInningsSummary: (payload) => {
+              if (!mounted) return;
+              setInningsSummary(payload);
+              refreshScoreboard();
+            },
+
+            onError: () => {
+              if (mounted) setSocketStatus("Connection error");
+            },
+          });
+
+          socket.onclose = () => {
+            if (!mounted) return;
+
+            setSocketStatus("Disconnected");
+            reconnectTimer = setTimeout(connectSocket, 3000);
+          };
+        };
+
+        connectSocket();
+      } catch (err) {
+        console.error("Dashboard initialization error:", err);
+
+        if (mounted) {
+          setError("Unable to load match data. Check your backend server.");
+          setLoading(false);
+        }
+      }
+    };
+
+    initializeDashboard();
+
+    return () => {
+      mounted = false;
+      clearTimeout(reconnectTimer);
+
+      if (socket) {
+        socket.onclose = null;
+        socket.close();
+      }
+    };
+  }, []);
+
+  const recentBalls = [...balls].slice(-8).reverse();
+
+  const currentInnings = scoreboard?.innings ?? 1;
+  const legalBalls = scoreboard?.legalBalls ?? 0;
+
+  const predictionOver = Math.ceil(legalBalls / 6);
+
+  return (
+    <div className="min-h-screen bg-[#080f1c] text-white">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-emerald-500 focus:px-4 focus:py-2 focus:text-slate-950"
+      >
+        Skip to main content
+      </a>
+
+      <Navbar />
+
+      <div className="flex">
+        <Sidebar />
+
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="min-w-0 flex-1 p-4 md:p-8"
+        >
+          <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="mb-2 text-sm text-emerald-400">
+                WELCOME TO KRIKBUZZ LIVE
+              </p>
+
+              <h1 className="text-3xl font-extrabold md:text-4xl">
+                Cricket Dashboard
+              </h1>
+
+              <p className="mt-2 text-sm text-slate-400">
+                Your real-time cricket match centre.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={loadDashboard}
+              className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm hover:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+              Refresh
+            </button>
+          </div>
+
+          <div className="mb-6 flex items-center gap-2 text-sm" aria-live="polite">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                socketStatus === "Connected"
+                  ? "bg-emerald-400"
+                  : "bg-yellow-400"
+              }`}
+              aria-hidden="true"
+            />
+
+            <span className="text-slate-400">
+              Live connection: {socketStatus}
+            </span>
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400"
+            >
+              {error}
+            </div>
+          )}
+
+          {loading && (
+            <p className="mb-6 text-sm text-slate-400" role="status">
+              Loading live match data...
+            </p>
+          )}
+
+          <section id="matches" className="mb-8" aria-labelledby="live-match-heading">
+            <div className="mb-4 flex items-center gap-2">
+              <Radio className="text-red-400" size={20} aria-hidden="true" />
+              <h2 id="live-match-heading" className="text-xl font-bold">
+                Live Match
+              </h2>
+            </div>
+
+            <MatchCard
+              match={{
+                name: "India vs Australia",
+              }}
+              scoreboard={scoreboard}
+            />
+          </section>
+
+          <section
+            className="mb-8 grid grid-cols-2 gap-4 xl:grid-cols-4"
+            aria-label="Scoreboard statistics"
+          >
+            <StatCard title="Total Runs" value={scoreboard?.runs ?? "—"} icon={Activity} />
+            <StatCard title="Wickets" value={scoreboard?.wickets ?? "—"} icon={Trophy} />
+            <StatCard title="Overs" value={scoreboard?.overs ?? "—"} icon={Radio} />
+            <StatCard title="Run Rate" value={scoreboard?.runRate ?? "—"} icon={Target} />
+          </section>
+
+          {inningsSummary && (
+            <section
+              className="mb-8 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-5"
+              aria-labelledby="innings-summary-heading"
+            >
+              <div className="mb-3 flex items-center gap-2">
+                <Sparkles className="text-emerald-400" size={20} aria-hidden="true" />
+                <h2 id="innings-summary-heading" className="text-lg font-bold">
+                  Innings {inningsSummary.innings} AI Summary
+                </h2>
+              </div>
+
+              <p className="mb-3 text-sm text-slate-300">
+                {inningsSummary.summary?.summary || "Summary unavailable."}
+              </p>
+
+              <ul className="list-disc space-y-1 pl-5 text-sm text-slate-400">
+                {(inningsSummary.summary?.highlights || []).map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          <section
+            className="mb-8 rounded-2xl border border-slate-800 bg-[#111d2e] p-5"
+            aria-labelledby="commentary-heading"
+          >
+            <div className="mb-5 flex items-center justify-between">
+              <h2 id="commentary-heading" className="text-lg font-bold">
+                Ball-by-Ball Commentary
+              </h2>
+
+              <span className="text-xs text-emerald-400">LIVE UPDATES</span>
+            </div>
+
+            {recentBalls.length === 0 ? (
+              <p className="text-sm text-slate-400">No ball data available.</p>
+            ) : (
+              <div className="space-y-3" aria-live="polite">
+                {recentBalls.map((ball) => (
+                  <article
+                    key={ball.seq}
+                    className="flex items-start gap-4 rounded-xl bg-slate-900/70 p-4"
+                  >
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-sm font-bold text-emerald-400">
+                      {ball.totalRuns ?? ball.batterRuns ?? 0}
+                    </div>
+
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold">
+                        Over {ball.over}.{ball.ballInOver}
+                        {ball.isWicket ? " · WICKET" : ""}
+                      </p>
+
+                      <p className="mt-1 text-sm text-slate-400">
+                        {ball.commentary ||
+                          `${ball.batsman} scored ${
+                            ball.totalRuns ?? ball.batterRuns ?? 0
+                          } runs.`}
+                      </p>
+
+                      <p className="mt-1 text-xs text-slate-500">
+                        {ball.batsman} · {ball.bowler}
+                      </p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section
+            id="leaderboard"
+            className="mb-8 rounded-2xl border border-slate-800 bg-[#111d2e] p-5"
+            aria-labelledby="leaderboard-heading"
+          >
+            <div className="mb-5 flex items-center gap-2">
+              <Trophy className="text-amber-400" aria-hidden="true" />
+              <h2 id="leaderboard-heading" className="text-lg font-bold">
+                Prediction Leaderboard
+              </h2>
+            </div>
+
+            {leaderboard.length === 0 ? (
+              <p className="text-sm text-slate-400">
+                No predictions have been scored yet.
+              </p>
+            ) : (
+              <ol>
+                {leaderboard.map((player, index) => (
+                  <li
+                    key={player.userId || index}
+                    className="flex justify-between border-b border-slate-800 py-3 text-sm"
+                  >
+                    <span>
+                      #{index + 1} {player.name || "Player"}
+                    </span>
+
+                    <span className="font-bold text-emerald-400">
+                      {player.points ?? 0} points
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+
+          <section className="mb-8 grid gap-4 xl:grid-cols-2">
+            <PredictionPanel
+              matchId={matchId}
+              innings={currentInnings}
+              over={predictionOver}
+            />
+
+            <ChatPanel matchId={matchId} liveMessages={liveChat} />
+          </section>
+
+          <section className="mb-8">
+            <AskMatch matchId={matchId} />
+          </section>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ title, value, icon: Icon }) {
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-[#111d2e] p-5">
+      <div className="mb-4 flex items-center justify-between">
+        <p className="text-sm text-slate-400">{title}</p>
+        <Icon size={20} className="text-emerald-400" aria-hidden="true" />
+      </div>
+
+      <p className="text-2xl font-extrabold">{value}</p>
+    </div>
+  );
+}
+
+export default Dashboard;
