@@ -4,7 +4,9 @@ const router = express.Router();
 
 const {
   submitPrediction,
-  getLeaderboard
+  getLeaderboard,
+  getGlobalLeaderboard,
+  getMyPredictions
 } = require("../controllers/predictionController");
 
 const {
@@ -35,6 +37,7 @@ const {
 
 // Match routes
 router.get("/", getMatches);
+router.get("/leaderboard", getGlobalLeaderboard);
 router.post(
   "/demo",
   protect,
@@ -50,6 +53,7 @@ router.get("/:id/innings-summary", getInningsSummary);
 
 // Prediction routes
 router.post("/:id/predictions", protect, submitPrediction);
+router.get("/:id/predictions/mine", protect, getMyPredictions);
 router.get("/:id/leaderboard", getLeaderboard);
 
 // Chat routes

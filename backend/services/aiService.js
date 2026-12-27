@@ -131,7 +131,7 @@ Rules:
     if (
       typeof parsed.summary !== "string" ||
       !Array.isArray(parsed.highlights) ||
-      parsed.highlights.length < 1
+      parsed.highlights.length !== 3
     ) {
       throw new Error("Invalid innings summary response");
     }

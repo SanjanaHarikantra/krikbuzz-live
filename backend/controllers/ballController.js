@@ -54,11 +54,27 @@ const getScoreboard = async (req, res) => {
     }).sort({ seq: 1 });
 
     const board = computeScoreboard(balls);
+    let target = null;
+    let runsNeeded = null;
+    let ballsRemaining = null;
+    let requiredRunRate = null;
+    if (match.currentInnings % 2 === 0) {
+      const firstInningsBalls = await Ball.find({ matchId: id, innings: match.currentInnings - 1 }).lean();
+      const firstInnings = computeScoreboard(firstInningsBalls);
+      target = firstInnings.runs + 1;
+      runsNeeded = Math.max(0, target - board.runs);
+      ballsRemaining = Math.max(0, (match.oversLimit || 20) * 6 - board.legalBalls);
+      requiredRunRate = ballsRemaining ? Number((runsNeeded / (ballsRemaining / 6)).toFixed(2)) : (runsNeeded ? null : 0);
+    }
 
     res.status(200).json({
       success: true,
       matchId: id,
       innings: match.currentInnings,
+      target,
+      runsNeeded,
+      ballsRemaining,
+      requiredRunRate,
       ...board
     });
   } catch (error) {
@@ -138,7 +154,7 @@ const getInningsSummary = async (req, res) => {
       runsNeeded: Math.max(0, target - secondInningsRuns),
       ballsRemaining: Math.max(
         0,
-        120 - inningsSummary[1].legalBalls
+        (match.oversLimit || 20) * 6 - inningsSummary[1].legalBalls
       )
     });
   } catch (error) {

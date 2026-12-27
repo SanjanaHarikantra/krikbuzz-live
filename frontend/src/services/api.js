@@ -46,6 +46,9 @@ export const registerUser = (data) =>
 export const getMatches = () =>
   API.get("/matches");
 
+export const getGlobalLeaderboard = () =>
+  API.get("/matches/leaderboard");
+
 export const getScoreboard = (matchId = "demo") =>
   API.get(`/matches/${matchId}/scoreboard`);
 
@@ -69,5 +72,10 @@ export const sendChatMessage = (matchId, text) =>
 
 export const askMatch = (matchId, question) =>
   API.post(`/matches/${matchId}/ask`, { question });
+
+export const createAdminMatch = (data) => API.post("/admin/matches", data);
+export const updateAdminMatch = (matchId, data) => API.patch(`/admin/matches/${matchId}`, data);
+export const deleteAdminMatch = (matchId) => API.delete(`/admin/matches/${matchId}`);
+export const controlAdminMatch = (matchId, action) => API.post(`/admin/matches/${matchId}/control`, { action });
 
 export default API;

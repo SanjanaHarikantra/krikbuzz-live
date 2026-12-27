@@ -3,6 +3,9 @@ const User = require("../models/User");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
+const normalizeEmail = (email) => email.trim().toLowerCase();
+const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+
 // Generate JWT token
 const generateToken = (user) => {
   return jwt.sign(
@@ -22,19 +25,34 @@ const signup = async (req, res) => {
   try {
     const { name, email, password } = req.body;
 
-    if (!name || !email || !password) {
+    if (
+      typeof name !== "string" ||
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !name.trim() ||
+      !email.trim() ||
+      !password
+    ) {
       return res.status(400).json({
-        message: "All fields are required"
+        message: "Name, email, and password are required"
       });
     }
 
-    if (password.length < 8) {
+    if (email.trim().length > 254 || !isValidEmail(normalizeEmail(email))) {
+      return res.status(400).json({ message: "Enter a valid email address" });
+    }
+
+    if (password.length < 8 || password.length > 128) {
       return res.status(400).json({
-        message: "Password must be at least 8 characters"
+        message: "Password must be 8-128 characters"
       });
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
+    if (name.trim().length > 80) {
+      return res.status(400).json({ message: "Name must be 80 characters or fewer" });
+    }
+
+    const normalizedEmail = normalizeEmail(email);
 
     const existingUser = await User.findOne({
       email: normalizedEmail
@@ -85,14 +103,22 @@ const login = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
       return res.status(400).json({
         message: "Email and password are required"
       });
     }
 
+    const normalizedEmail = normalizeEmail(email);
+    if (normalizedEmail.length > 254 || !isValidEmail(normalizedEmail)) {
+      return res.status(400).json({ message: "Enter a valid email address" });
+    }
+    if (password.length > 128) {
+      return res.status(400).json({ message: "Password must be 128 characters or fewer" });
+    }
+
     const user = await User.findOne({
-      email: email.trim().toLowerCase()
+      email: normalizedEmail
     }).select("+password");
 
     if (!user) {

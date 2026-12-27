@@ -20,7 +20,7 @@ const {
 
 const Prediction = require("../models/Prediction");
 
-const matchId = "demo";
+let activeMatchId = "demo";
 
 const MAX_OVERS = 20;
 const MAX_WICKETS = 10;
@@ -30,12 +30,22 @@ const batsmen = [
   "Virat Kohli",
   "KL Rahul",
   "Suryakumar Yadav",
-  "Hardik Pandya"
+  "Hardik Pandya",
+  "Rishabh Pant",
+  "Ravindra Jadeja",
+  "Axar Patel",
+  "Kuldeep Yadav",
+  "Jasprit Bumrah",
+  "Mohammed Siraj"
 ];
-const bowlers = ["Mitchell Starc", "Pat Cummins", "Josh Hazlewood", "Adam Zampa"];
+const bowlers = ["Mitchell Starc", "Pat Cummins", "Josh Hazlewood", "Adam Zampa", "Glenn Maxwell", "Mitchell Marsh"];
 
-let batsmanIndex = 0;
-let bowlerIndex = 0;
+const simulationStates = new Map();
+const getSimulationState = (matchId) => {
+  if (!simulationStates.has(matchId)) simulationStates.set(matchId, { strikerIndex: 0, nonStrikerIndex: 1, nextBatterIndex: 2, bowlerIndex: 0 });
+  return simulationStates.get(matchId);
+};
+const resetSimulationState = (matchId) => simulationStates.set(matchId, { strikerIndex: 0, nonStrikerIndex: 1, nextBatterIndex: 2, bowlerIndex: 0 });
 
 let simulatorInterval = null;
 let isSimulating = false;
@@ -57,7 +67,7 @@ const generateDelivery = () => {
     outcomes[Math.floor(Math.random() * outcomes.length)];
 
   const isWicket =
-    outcome.extras.type === "none" &&
+    outcome.extras.type === "none" && outcome.batterRuns === 0 &&
     Math.random() < 0.08;
 
   return {
@@ -162,7 +172,7 @@ const generateBallCommentary = async (ball) => {
 };
 
 // Build innings context for AI summary (stored data only)
-const buildInningsContext = async (innings, stats) => {
+const buildInningsContext = async (innings, stats, matchId = activeMatchId) => {
   const balls = await Ball.find({ matchId, innings }).sort({ seq: 1 }).lean();
 
   const batterTotals = {};
@@ -217,7 +227,7 @@ const buildInningsContext = async (innings, stats) => {
   };
 };
 
-const publishInningsSummary = async (innings, stats) => {
+const publishInningsSummary = async (innings, stats, matchId = activeMatchId) => {
   try {
     const context = await buildInningsContext(innings, stats);
     const summary = await generateInningsSummary(context);
@@ -237,7 +247,7 @@ const publishInningsSummary = async (innings, stats) => {
   }
 };
 
-const publishLeaderboard = async () => {
+const publishLeaderboard = async (matchId = activeMatchId) => {
   try {
     const leaderboard = await Prediction.aggregate([
       { $match: { matchId } },
@@ -277,10 +287,14 @@ const publishLeaderboard = async () => {
 const handleInningsCompletion = async (
   innings,
   stats,
-  targetReached = false
+  targetReached = false,
+  matchId = activeMatchId
 ) => {
+  const match = await Match.findOne({ matchId });
+  if (!match) return;
+  const maxLegalBalls = (match.oversLimit || MAX_OVERS) * 6;
   const oversCompleted =
-    stats.legalBalls >= MAX_OVERS * 6;
+    stats.legalBalls >= maxLegalBalls;
 
   const allOut =
     stats.wickets >= MAX_WICKETS;
@@ -297,7 +311,7 @@ const handleInningsCompletion = async (
   );
 
   // G2: AI innings summary with 3 highlights (non-blocking for feed)
-  publishInningsSummary(innings, stats);
+  publishInningsSummary(innings, stats, matchId);
 
   // First innings completed
   if (innings % 2 === 1) {
@@ -315,8 +329,7 @@ const handleInningsCompletion = async (
     );
 
     if (updateResult.modifiedCount > 0) {
-      batsmanIndex = 0;
-      bowlerIndex = 0;
+      resetSimulationState(matchId);
 
       console.log(
         `Second innings started. Target: ${stats.totalRuns + 1} runs`
@@ -328,10 +341,6 @@ const handleInningsCompletion = async (
 
   // Keep the demo match live forever by starting a fresh first innings.
   const firstInningsStats = await getInningsStats(innings - 1);
-
-  const match = await Match.findOne({ matchId });
-
-  if (!match) return;
 
   const teamA = match.teamA.name;
   const teamB = match.teamB.name;
@@ -346,14 +355,20 @@ const handleInningsCompletion = async (
     result = `${teamA} won`;
   }
 
-  await Match.updateOne({ matchId }, { $set: { status: "live", currentInnings: innings + 1 } });
-  batsmanIndex = 0;
-  bowlerIndex = 0;
-  console.log(`Demo cycle complete: ${result}. Starting a fresh innings.`);
+  if (match.isDemo) {
+    await Match.updateOne({ matchId }, { $set: { status: "live", currentInnings: innings + 1, result } });
+  } else {
+    await Match.updateOne(
+      { matchId, currentInnings: innings, status: "live" },
+      { $set: { status: "completed", result } }
+    );
+  }
+  resetSimulationState(matchId);
+  console.log(match.isDemo ? `Demo cycle complete: ${result}. Starting a fresh innings.` : `Match ${matchId} complete: ${result}.`);
 };
 
 // Get statistics for a particular innings
-const getInningsStats = async (innings) => {
+const getInningsStats = async (innings, matchId = activeMatchId) => {
   const result = await Ball.aggregate([
     {
       $match: {
@@ -392,10 +407,12 @@ const getInningsStats = async (innings) => {
 };
 
 // Simulate one delivery
-const simulateBall = async () => {
+const simulateBall = async (requestedMatchId = "demo") => {
   if (isSimulating) return null;
 
   isSimulating = true;
+  const matchId = requestedMatchId;
+  activeMatchId = matchId;
 
   try {
     const match = await Match.findOne({ matchId });
@@ -405,6 +422,10 @@ const simulateBall = async () => {
     }
 
     const innings = match.currentInnings;
+    const state = getSimulationState(matchId);
+    const maxLegalBalls = (match.oversLimit || MAX_OVERS) * 6;
+    const battingPlayers = match.teamA.players?.length ? match.teamA.players : batsmen;
+    const bowlingPlayers = match.teamB.players?.length ? match.teamB.players : bowlers;
 
     // Get latest sequence across both innings
     const previousBall = await Ball.findOne({
@@ -420,7 +441,7 @@ const simulateBall = async () => {
 
     // Safety check before generating delivery
     if (
-      statsBefore.legalBalls >= MAX_OVERS * 6 ||
+      statsBefore.legalBalls >= maxLegalBalls ||
       statsBefore.wickets >= MAX_WICKETS
     ) {
       await handleInningsCompletion(
@@ -450,8 +471,8 @@ const simulateBall = async () => {
       over,
       ballInOver,
 
-      batsman: batsmen[batsmanIndex],
-      bowler: bowlers[bowlerIndex],
+      batsman: battingPlayers[state.strikerIndex % battingPlayers.length],
+      bowler: bowlingPlayers[state.bowlerIndex % bowlingPlayers.length],
 
       batterRuns: outcome.batterRuns,
       extras: outcome.extras,
@@ -491,16 +512,19 @@ const simulateBall = async () => {
       publishLeaderboard();
     }
 
-    // Change batsman after wicket
+    // Rotate strike on odd total runs; switch ends again after a completed over.
+    if (totalRuns % 2 === 1) [state.strikerIndex, state.nonStrikerIndex] = [state.nonStrikerIndex, state.strikerIndex];
+
+    // Bring in the next batter after a wicket.
     if (outcome.isWicket) {
-      batsmanIndex =
-        (batsmanIndex + 1) % batsmen.length;
+      state.strikerIndex = state.nextBatterIndex % battingPlayers.length;
+      state.nextBatterIndex += 1;
     }
 
     // Change bowler after completed over
     if (overCompleted) {
-      bowlerIndex =
-        (bowlerIndex + 1) % bowlers.length;
+      [state.strikerIndex, state.nonStrikerIndex] = [state.nonStrikerIndex, state.strikerIndex];
+      state.bowlerIndex = (state.bowlerIndex + 1) % bowlingPlayers.length;
     }
 
     // Get updated innings statistics
@@ -516,7 +540,7 @@ const simulateBall = async () => {
 
     // Check innings completion
     const inningsEnded =
-      statsAfter.legalBalls >= MAX_OVERS * 6 ||
+      statsAfter.legalBalls >= maxLegalBalls ||
       statsAfter.wickets >= MAX_WICKETS;
 
     // Check whether second innings has reached its target
@@ -532,6 +556,11 @@ const simulateBall = async () => {
 
     // Complete innings or match when required
     if (inningsEnded || targetReached) {
+      if (statsAfter.legalBalls % 6 !== 0) {
+        const partialOver = Math.floor(statsAfter.legalBalls / 6);
+        await scoreOverPredictions(matchId, innings, partialOver, true);
+        publishLeaderboard();
+      }
       await handleInningsCompletion(
         innings,
         statsAfter,

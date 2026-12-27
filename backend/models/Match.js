@@ -9,14 +9,9 @@ const matchSchema = new mongoose.Schema(
     },
 
     teamA: {
-      name: {
-        type: String,
-        required: true
-      },
-      shortName: {
-        type: String,
-        required: true
-      }
+      name: { type: String, required: true },
+      shortName: { type: String, required: true },
+      players: { type: [String], default: [] }
     },
 
     teamB: {
@@ -24,10 +19,8 @@ const matchSchema = new mongoose.Schema(
         type: String,
         required: true
       },
-      shortName: {
-        type: String,
-        required: true
-      }
+      shortName: { type: String, required: true },
+      players: { type: [String], default: [] }
     },
 
     venue: {
@@ -37,10 +30,12 @@ const matchSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ["upcoming", "live", "completed"],
+      enum: ["upcoming", "live", "paused", "completed"],
       default: "upcoming"
     },
 
+    oversLimit: { type: Number, min: 1, max: 50, default: 20 },
+    result: { type: String, default: "" },
     currentInnings: {
       type: Number,
       default: 1

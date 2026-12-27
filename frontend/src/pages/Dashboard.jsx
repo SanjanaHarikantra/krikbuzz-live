@@ -1,10 +1,13 @@
 
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 
 import {
   getScoreboard,
   getBalls,
   getLeaderboard,
+  getGlobalLeaderboard,
+  getMatches,
 } from "../services/api";
 
 import { connectMatchSocket } from "../services/websocket";
@@ -29,13 +32,14 @@ function Dashboard() {
   const [scoreboard, setScoreboard] = useState(null);
   const [balls, setBalls] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
+  const [globalLeaderboard, setGlobalLeaderboard] = useState([]);
+  const [matches, setMatches] = useState([]);
+  const [matchId, setMatchId] = useState("demo");
   const [liveChat, setLiveChat] = useState([]);
   const [inningsSummary, setInningsSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [socketStatus, setSocketStatus] = useState("Connecting");
-
-  const matchId = "demo";
 
   const refreshScoreboard = async () => {
     try {
@@ -50,16 +54,22 @@ function Dashboard() {
     try {
       setLoading(true);
 
-      const [scoreResponse, ballResponse, leaderboardResponse] =
+      const [scoreResponse, ballResponse, leaderboardResponse, globalResponse, matchesResponse] =
         await Promise.all([
           getScoreboard(matchId),
           getBalls(matchId),
           getLeaderboard(matchId),
+          getGlobalLeaderboard(),
+          getMatches(),
         ]);
 
       setScoreboard(scoreResponse.data);
       setBalls(ballResponse.data.balls || []);
       setLeaderboard(leaderboardResponse.data.leaderboard || []);
+      setGlobalLeaderboard(globalResponse.data.leaderboard || []);
+      const currentMatches = matchesResponse.data.matches || [];
+      setMatches(currentMatches);
+      setMatchId(currentMatches.find((match) => match.status === "live")?.matchId || currentMatches[0]?.matchId || "demo");
       setError("");
     } catch (err) {
       console.error("Dashboard API error:", err);
@@ -77,11 +87,12 @@ function Dashboard() {
 
     const initializeDashboard = async () => {
       try {
-        const [scoreResponse, ballResponse, leaderboardResponse] =
+        const [scoreResponse, ballResponse, leaderboardResponse, globalResponse] =
           await Promise.all([
             getScoreboard(matchId),
             getBalls(matchId),
             getLeaderboard(matchId),
+            getGlobalLeaderboard(),
           ]);
 
         if (!mounted) return;
@@ -91,6 +102,7 @@ function Dashboard() {
         setScoreboard(scoreResponse.data);
         setBalls(existingBalls);
         setLeaderboard(leaderboardResponse.data.leaderboard || []);
+        setGlobalLeaderboard(globalResponse.data.leaderboard || []);
         setError("");
         setLoading(false);
 
@@ -185,6 +197,12 @@ function Dashboard() {
     };
 
     initializeDashboard();
+    getMatches().then((response) => {
+      if (!mounted) return;
+      const currentMatches = response.data.matches || [];
+      setMatches(currentMatches);
+      setMatchId(currentMatches.find((match) => match.status === "live")?.matchId || currentMatches[0]?.matchId || "demo");
+    }).catch(() => {});
 
     return () => {
       mounted = false;
@@ -195,9 +213,10 @@ function Dashboard() {
         socket.close();
       }
     };
-  }, []);
+  }, [matchId]);
 
   const recentBalls = [...balls].slice(-8).reverse();
+  const activeMatch = matches.find((match) => match.matchId === matchId);
 
   const currentInnings = scoreboard?.innings ?? 1;
   const legalBalls = scoreboard?.legalBalls ?? 0;
@@ -278,20 +297,28 @@ function Dashboard() {
             </p>
           )}
 
-          <section id="matches" className="mb-8" aria-labelledby="live-match-heading">
+          <section id="matches" className="mb-8" aria-labelledby="live-match-section-heading">
             <div className="mb-4 flex items-center gap-2">
               <Radio className="text-red-400" size={20} aria-hidden="true" />
-              <h2 id="live-match-heading" className="text-xl font-bold">
+              <h2 id="live-match-section-heading" className="text-xl font-bold">
                 Live Match
               </h2>
             </div>
 
             <MatchCard
               match={{
-                name: "India vs Australia",
+                name: activeMatch ? `${activeMatch.teamA.name} vs ${activeMatch.teamB.name}` : "Loading match…",
+                venue: activeMatch?.venue,
+                status: activeMatch?.status || "loading",
+                oversLimit: activeMatch?.oversLimit || 20,
               }}
               scoreboard={scoreboard}
             />
+          </section>
+
+          <section className="mb-8" aria-labelledby="all-matches-heading">
+            <h2 id="all-matches-heading" className="mb-3 text-xl font-bold">Match centre</h2>
+            {matches.length === 0 ? <p className="text-sm text-slate-400">No fixtures available.</p> : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{matches.map((match) => <Link key={match.matchId} to={`/matches/${encodeURIComponent(match.matchId)}`} className="rounded-xl border border-slate-800 bg-[#111d2e] p-4 transition hover:border-emerald-400"><div className="flex items-center justify-between gap-3"><p className="font-bold">{match.teamA.name} vs {match.teamB.name}</p><span className="rounded-full bg-slate-900 px-2 py-1 text-xs capitalize text-emerald-300">{match.status}</span></div><p className="mt-2 text-xs text-slate-400">{match.venue} · {match.oversLimit || 20} overs</p></Link>)}</div>}
           </section>
 
           <section
@@ -376,40 +403,9 @@ function Dashboard() {
             )}
           </section>
 
-          <section
-            id="leaderboard"
-            className="mb-8 rounded-2xl border border-slate-800 bg-[#111d2e] p-5"
-            aria-labelledby="leaderboard-heading"
-          >
-            <div className="mb-5 flex items-center gap-2">
-              <Trophy className="text-amber-400" aria-hidden="true" />
-              <h2 id="leaderboard-heading" className="text-lg font-bold">
-                Prediction Leaderboard
-              </h2>
-            </div>
-
-            {leaderboard.length === 0 ? (
-              <p className="text-sm text-slate-400">
-                No predictions have been scored yet.
-              </p>
-            ) : (
-              <ol>
-                {leaderboard.map((player, index) => (
-                  <li
-                    key={player.userId || index}
-                    className="flex justify-between border-b border-slate-800 py-3 text-sm"
-                  >
-                    <span>
-                      #{index + 1} {player.name || "Player"}
-                    </span>
-
-                    <span className="font-bold text-emerald-400">
-                      {player.points ?? 0} points
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            )}
+          <section id="leaderboard" className="mb-8 grid gap-4 xl:grid-cols-2" aria-label="Prediction leaderboards">
+            <Leaderboard title="Match leaderboard" rows={leaderboard} />
+            <Leaderboard title="Global leaderboard" rows={globalLeaderboard} />
           </section>
 
           <section className="mb-8 grid gap-4 xl:grid-cols-2">
@@ -429,6 +425,13 @@ function Dashboard() {
       </div>
     </div>
   );
+}
+
+function Leaderboard({ title, rows }) {
+  return <section className="rounded-2xl border border-slate-800 bg-[#111d2e] p-5" aria-label={title}>
+    <div className="mb-4 flex items-center gap-2"><Trophy className="text-amber-400" aria-hidden="true"/><h2 className="text-lg font-bold">{title}</h2></div>
+    {!rows.length ? <p className="text-sm text-slate-400">No scored predictions yet.</p> : <ol>{rows.slice(0, 10).map((player, index) => <li key={player.userId || index} className="flex items-center justify-between gap-3 border-b border-slate-800 py-3 text-sm"><span>#{index + 1} {player.name || "Player"}<span className="ml-2 text-xs text-slate-500">{player.accuracy ?? 0}% exact</span></span><span className="shrink-0 font-bold text-emerald-400">{player.points ?? 0} pts</span></li>)}</ol>}
+  </section>;
 }
 
 function StatCard({ title, value, icon: Icon }) {

@@ -34,11 +34,21 @@ const submitPrediction = async (req, res) => {
       });
     }
 
+    if (over >= (match.oversLimit || 20)) {
+      return res.status(400).json({ success: false, message: "Over is outside this match limit" });
+    }
+
     if (match.status !== "live" || innings !== match.currentInnings) {
       return res.status(400).json({
         success: false,
         message: "Match or innings is not available for predictions"
       });
+    }
+
+    const currentLegalBalls = await Ball.countDocuments({ matchId: id, innings, isLegalDelivery: true });
+    const expectedOver = Math.floor(currentLegalBalls / 6);
+    if (currentLegalBalls >= (match.oversLimit || 20) * 6 || over !== expectedOver) {
+      return res.status(409).json({ success: false, message: "Predictions are only open for the next over" });
     }
 
     // Check whether the requested over has started.
@@ -84,37 +94,25 @@ const submitPrediction = async (req, res) => {
 };
 
 // Get leaderboard
+const leaderboardPipeline = (matchId) => [
+  { $match: { ...(matchId ? { matchId } : {}), isScored: true } },
+  { $group: {
+    _id: "$userId",
+    points: { $sum: "$points" },
+    predictions: { $sum: 1 },
+    exact: { $sum: { $cond: [{ $eq: ["$points", 10] }, 1, 0] } }
+  } },
+  { $lookup: { from: "users", localField: "_id", foreignField: "_id", as: "user" } },
+  { $unwind: "$user" },
+  { $project: { _id: 0, userId: "$_id", name: "$user.name", points: 1, predictions: 1, exact: 1, accuracy: { $multiply: [{ $divide: ["$exact", "$predictions"] }, 100] } } },
+  { $sort: { points: -1, accuracy: -1, exact: -1, name: 1 } }
+];
+
 const getLeaderboard = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const leaderboard = await Prediction.aggregate([
-      { $match: { matchId: id } },
-      {
-        $group: {
-          _id: "$userId",
-          points: { $sum: "$points" }
-        }
-      },
-      { $sort: { points: -1 } },
-      {
-        $lookup: {
-          from: "users",
-          localField: "_id",
-          foreignField: "_id",
-          as: "user"
-        }
-      },
-      { $unwind: "$user" },
-      {
-        $project: {
-          _id: 0,
-          userId: "$_id",
-          name: "$user.name",
-          points: 1
-        }
-      }
-    ]);
+    const leaderboard = await Prediction.aggregate(leaderboardPipeline(id));
 
     res.status(200).json({
       success: true,
@@ -128,7 +126,27 @@ const getLeaderboard = async (req, res) => {
   }
 };
 
+const getGlobalLeaderboard = async (req, res) => {
+  try {
+    const leaderboard = await Prediction.aggregate(leaderboardPipeline());
+    return res.json({ success: true, leaderboard });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: "Failed to calculate global leaderboard" });
+  }
+};
+
+const getMyPredictions = async (req, res) => {
+  try {
+    const predictions = await Prediction.find({ matchId: req.params.id, userId: req.user._id }).sort({ innings: -1, over: -1 }).lean();
+    return res.json({ success: true, predictions });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: "Failed to fetch prediction history" });
+  }
+};
+
 module.exports = {
   submitPrediction,
-  getLeaderboard
+  getLeaderboard,
+  getGlobalLeaderboard,
+  getMyPredictions
 };

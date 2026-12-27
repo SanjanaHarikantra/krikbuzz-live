@@ -26,7 +26,7 @@ const calculatePoints = (predicted, actual) => {
 };
 
 // Score predictions for a completed over
-const scoreOverPredictions = async (matchId, innings, over) => {
+const scoreOverPredictions = async (matchId, innings, over, allowPartial = false) => {
   try {
     const balls = await Ball.find({
       matchId,
@@ -37,7 +37,7 @@ const scoreOverPredictions = async (matchId, innings, over) => {
     // Don't score an over until six legal deliveries are completed
     const legalBalls = balls.filter(ball => ball.isLegalDelivery).length;
 
-    if (legalBalls < 6) {
+    if (legalBalls < 6 && !allowPartial) {
       return {
         success: false,
         message: "Over is not completed yet"
@@ -58,16 +58,13 @@ const scoreOverPredictions = async (matchId, innings, over) => {
       isScored: false
     });
 
-    for (const prediction of predictions) {
-      prediction.points = calculatePoints(
-        prediction.bucket,
-        actualBucket
-      );
-
-      prediction.isScored = true;
-
-      await prediction.save();
-    }
+    const updates = predictions.map((prediction) => ({
+      updateOne: {
+        filter: { _id: prediction._id, isScored: false },
+        update: { $set: { points: calculatePoints(prediction.bucket, actualBucket), isScored: true } }
+      }
+    }));
+    if (updates.length) await Prediction.bulkWrite(updates, { ordered: false });
 
     return {
       success: true,

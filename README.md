@@ -56,9 +56,34 @@ Optional env:
 VITE_WS_URL=ws://localhost:5000/ws
 ```
 
-### 3. Create an admin (optional)
+### 3. Sign in as admin
 
-Signup always creates a `fan`. Promote in MongoDB:
+When `NODE_ENV` is not `production`, the backend creates or refreshes this admin account every time it starts:
+
+- **Email:** `admin@krikbuzz.local`
+- **Password:** `KrikbuzzAdmin123!`
+
+To use it:
+
+1. Start MongoDB.
+2. Restart the backend from the `backend` directory with `npm run dev`. Wait for the `Admin account ready for admin@krikbuzz.local` startup message.
+3. In the frontend, log out of any existing fan account.
+4. Sign in at `http://localhost:5173/login` with the email and password above.
+5. Open `http://localhost:5173/admin` to add, update, start, pause, resume, simulate, or delete matches.
+
+If the admin page says you are viewing as a fan, you are still signed in with a fan session. Log out and sign in with the admin email above. Public signup always creates a `fan` account.
+
+To use different local credentials, put these values in `backend/.env` before restarting the backend:
+
+```env
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=choose-a-password-of-at-least-8-characters
+ADMIN_NAME=Krikbuzz Admin
+```
+
+The backend creates or refreshes the configured admin account at startup, including its password. Keep these credentials private.
+
+Production does not use the local defaults. Set a unique `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the production environment, or promote an existing user in MongoDB:
 
 ```js
 db.users.updateOne(
@@ -67,7 +92,7 @@ db.users.updateOne(
 )
 ```
 
-Admin-only: `POST /api/matches/demo` creates the demo match; `POST /api/matches/demo/simulate` manually advances one delivery (both require an admin JWT).
+Admin API routes require an admin JWT. Match management is available at `/api/admin/matches`; the web interface is `/admin`.
 
 ## API overview
 
