@@ -18,6 +18,7 @@ import MatchCard from "../components/MatchCard";
 import PredictionPanel from "../components/PredictionPanel";
 import ChatPanel from "../components/ChatPanel";
 import AskMatch from "../components/AskMatch";
+import { useAuth } from "../context/AuthContext";
 
 import {
   Activity,
@@ -29,12 +30,13 @@ import {
 } from "lucide-react";
 
 function Dashboard() {
+  const { user } = useAuth();
   const [scoreboard, setScoreboard] = useState(null);
   const [balls, setBalls] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
   const [globalLeaderboard, setGlobalLeaderboard] = useState([]);
   const [matches, setMatches] = useState([]);
-  const [matchId, setMatchId] = useState("demo");
+  const [matchId, setMatchId] = useState(() => localStorage.getItem("activeMatchId") || "demo");
   const [liveChat, setLiveChat] = useState([]);
   const [inningsSummary, setInningsSummary] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -69,7 +71,11 @@ function Dashboard() {
       setGlobalLeaderboard(globalResponse.data.leaderboard || []);
       const currentMatches = matchesResponse.data.matches || [];
       setMatches(currentMatches);
-      setMatchId(currentMatches.find((match) => match.status === "live")?.matchId || currentMatches[0]?.matchId || "demo");
+      if (!currentMatches.some((match) => match.matchId === matchId)) {
+        const nextMatchId = currentMatches.find((match) => match.status === "live")?.matchId || currentMatches[0]?.matchId || "demo";
+        setMatchId(nextMatchId);
+        localStorage.setItem("activeMatchId", nextMatchId);
+      }
       setError("");
     } catch (err) {
       console.error("Dashboard API error:", err);
@@ -84,6 +90,12 @@ function Dashboard() {
     let socket;
     let reconnectTimer;
     let lastSeq = 0;
+    setLoading(true);
+    setScoreboard(null);
+    setBalls([]);
+    setLeaderboard([]);
+    setLiveChat([]);
+    setInningsSummary(null);
 
     const initializeDashboard = async () => {
       try {
@@ -197,13 +209,6 @@ function Dashboard() {
     };
 
     initializeDashboard();
-    getMatches().then((response) => {
-      if (!mounted) return;
-      const currentMatches = response.data.matches || [];
-      setMatches(currentMatches);
-      setMatchId(currentMatches.find((match) => match.status === "live")?.matchId || currentMatches[0]?.matchId || "demo");
-    }).catch(() => {});
-
     return () => {
       mounted = false;
       clearTimeout(reconnectTimer);
@@ -215,13 +220,35 @@ function Dashboard() {
     };
   }, [matchId]);
 
+  useEffect(() => {
+    let active = true;
+    getMatches().then((response) => {
+      if (!active) return;
+      const currentMatches = response.data.matches || [];
+      setMatches(currentMatches);
+      const savedMatch = currentMatches.find((match) => match.matchId === matchId);
+      const nextMatchId = savedMatch?.matchId || currentMatches.find((match) => match.status === "live")?.matchId || currentMatches[0]?.matchId || "demo";
+      if (nextMatchId !== matchId) {
+        setMatchId(nextMatchId);
+        localStorage.setItem("activeMatchId", nextMatchId);
+      }
+    }).catch((err) => {
+      if (active) setError(err.response?.data?.message || "Could not load matches.");
+    });
+    return () => { active = false; };
+  }, []);
+
   const recentBalls = [...balls].slice(-8).reverse();
   const activeMatch = matches.find((match) => match.matchId === matchId);
 
   const currentInnings = scoreboard?.innings ?? 1;
   const legalBalls = scoreboard?.legalBalls ?? 0;
 
-  const predictionOver = Math.ceil(legalBalls / 6);
+  const predictionOver = Math.floor(legalBalls / 6);
+  const predictionOverStarted = balls.some((ball) =>
+    ball.innings === currentInnings && ball.over === predictionOver
+  );
+  const predictionsLocked = activeMatch?.status !== "live" || predictionOverStarted || legalBalls >= (activeMatch?.oversLimit || 20) * 6;
 
   return (
     <div className="min-h-screen bg-[#080f1c] text-white">
@@ -297,7 +324,8 @@ function Dashboard() {
             </p>
           )}
 
-          <section id="matches" className="mb-8" aria-labelledby="live-match-section-heading">
+          <span id="dashboard" className="block scroll-mt-24" aria-hidden="true" />
+          <section id="matches" className="mb-8 scroll-mt-24" aria-labelledby="live-match-section-heading">
             <div className="mb-4 flex items-center gap-2">
               <Radio className="text-red-400" size={20} aria-hidden="true" />
               <h2 id="live-match-section-heading" className="text-xl font-bold">
@@ -413,6 +441,7 @@ function Dashboard() {
               matchId={matchId}
               innings={currentInnings}
               over={predictionOver}
+              locked={predictionsLocked}
             />
 
             <ChatPanel matchId={matchId} liveMessages={liveChat} />
@@ -420,6 +449,19 @@ function Dashboard() {
 
           <section className="mb-8">
             <AskMatch matchId={matchId} />
+          </section>
+
+          <section id="settings" className="mb-8 rounded-2xl border border-slate-800 bg-[#111d2e] p-5" aria-labelledby="settings-heading">
+            <div className="mb-4"><p className="text-xs font-bold uppercase tracking-widest text-emerald-400">Preferences</p><h2 id="settings-heading" className="mt-1 text-xl font-bold">Settings</h2></div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block text-sm text-slate-300">Active match
+                <select value={matchId} onChange={(event) => { setMatchId(event.target.value); localStorage.setItem("activeMatchId", event.target.value); }} className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-white outline-none focus:border-emerald-400">
+                  {matches.map((match) => <option key={match.matchId} value={match.matchId}>{match.teamA.name} vs {match.teamB.name} · {match.status}</option>)}
+                  {matches.length === 0 && <option value="demo">Demo match</option>}
+                </select>
+              </label>
+              <div className="rounded-xl bg-slate-950/60 p-3 text-sm"><p className="text-slate-500">Signed in account</p><p className="mt-1 font-semibold text-white">{user?.name || user?.email || "Fan"}</p><p className="text-xs capitalize text-slate-400">{user?.role || "fan"}</p></div>
+            </div>
           </section>
         </main>
       </div>
